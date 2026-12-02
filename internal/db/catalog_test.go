@@ -456,6 +456,84 @@ func TestTableRows_SortAscDesc(t *testing.T) {
 	}
 }
 
+func keysFor(relkind string, pk ...string) *fakeRows {
+	if len(pk) == 0 {
+		return &fakeRows{data: [][]any{{relkind, ""}}}
+	}
+	data := make([][]any, len(pk))
+	for i, c := range pk {
+		data[i] = []any{relkind, c}
+	}
+	return &fakeRows{data: data}
+}
+
+func TestTableRows_DeterministicOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query TableQuery
+		keys  *fakeRows
+		cols  []string
+		want  string
+	}{
+		{name: "no sort orders by pk", keys: keysFor("r", "id"), want: `ORDER BY "id" LIMIT`},
+		{name: "no sort composite pk", keys: keysFor("r", "tenant", "id"), want: `ORDER BY "tenant", "id" LIMIT`},
+		{name: "sort then pk tiebreak", query: TableQuery{Sort: "email"}, keys: keysFor("r", "id"), cols: []string{"id", "email"}, want: `ORDER BY "email" ASC, "id" LIMIT`},
+		{name: "desc sort then pk tiebreak", query: TableQuery{Sort: "email", Desc: true}, keys: keysFor("r", "id"), cols: []string{"id", "email"}, want: `ORDER BY "email" DESC, "id" LIMIT`},
+		{name: "sort on pk not repeated", query: TableQuery{Sort: "id"}, keys: keysFor("r", "id"), cols: []string{"id"}, want: `ORDER BY "id" ASC LIMIT`},
+		{name: "no pk table uses ctid", keys: keysFor("r"), want: `ORDER BY ctid LIMIT`},
+		{name: "no pk matview uses ctid", keys: keysFor("m"), want: `ORDER BY ctid LIMIT`},
+		{name: "no pk partitioned uses tableoid ctid", keys: keysFor("p"), want: `ORDER BY tableoid, ctid LIMIT`},
+		{name: "view orders by all columns as text", keys: keysFor("v"), cols: []string{"id", "doc"}, want: `ORDER BY "id"::text, "doc"::text LIMIT`},
+		{name: "sorted view tiebreaks on all columns", query: TableQuery{Sort: "doc"}, keys: keysFor("v"), cols: []string{"id", "doc"}, want: `ORDER BY "doc" ASC, "id"::text, "doc"::text LIMIT`},
+		{name: "unknown relation adds no order", want: `"s"."t" LIMIT`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := &fakePool{rows: dataRows()}
+			if tc.keys != nil {
+				fp.keyRows = tc.keys
+			}
+			if tc.cols != nil {
+				fp.colRows = colsFor(tc.cols...)
+			}
+			q := tc.query
+			q.Schema, q.Table = "s", "t"
+			p := &Pool{pool: fp, rowCap: 100}
+			if _, err := p.TableRows(context.Background(), q); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(fp.lastSQL, tc.want) {
+				t.Errorf("sql = %q, want %q", fp.lastSQL, tc.want)
+			}
+		})
+	}
+}
+
+func TestTableCell_UsesSamePageOrder(t *testing.T) {
+	fp := &fakePool{rows: dataRows(), keyRows: keysFor("r", "id")}
+	p := &Pool{pool: fp, rowCap: 100}
+	if _, err := p.TableCell(context.Background(), TableQuery{Schema: "s", Table: "t", Limit: 25}, 3, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fp.lastSQL, `ORDER BY "id" LIMIT 1 OFFSET 3`) {
+		t.Fatalf("sql = %q", fp.lastSQL)
+	}
+}
+
+func TestTableRows_OrderKeyErrors(t *testing.T) {
+	for name, fp := range map[string]*fakePool{
+		"scan":           {rows: dataRows(), keyRows: &fakeRows{data: [][]any{{"r", "id"}}, scanErr: errors.New("scan")}},
+		"rows err":       {rows: dataRows(), keyRows: &fakeRows{errErr: errors.New("cursor")}},
+		"view no column": {rows: dataRows(), keyRows: keysFor("v"), colRows: &fakeRows{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &Pool{pool: fp, rowCap: 100}
+			if _, err := p.TableRows(context.Background(), TableQuery{Schema: "s", Table: "t"}); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
 func TestTableRows_RejectsUnknownColumnsAndOps(t *testing.T) {
 	mk := func() *Pool { return &Pool{pool: &fakePool{rows: dataRows(), colRows: colsFor("id")}, rowCap: 100} }
 	base := TableQuery{Schema: "s", Table: "t"}

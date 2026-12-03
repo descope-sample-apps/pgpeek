@@ -474,9 +474,9 @@ func (p *Pool) orderKeys(ctx context.Context, q TableQuery, columns func() ([]st
 	switch relkind {
 	case "":
 		return nil, nil
-	case "r", "m":
+	case "m":
 		return []string{"ctid"}, nil
-	case "p":
+	case "r", "p": // a parent's scan includes inheritance children/partitions, whose ctids overlap
 		return []string{"tableoid", "ctid"}, nil
 	}
 	names, err := columns()

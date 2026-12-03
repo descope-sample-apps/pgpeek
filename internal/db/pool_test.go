@@ -86,6 +86,7 @@ type fakePool struct {
 	fkRows   pgx.Rows // rows for the foreign-key introspection query
 	keyRows  pgx.Rows // rows for the primary-key/relkind order query; nil = unknown relation
 	queryErr error
+	pageErr  error // fails only the final page/data query
 	pingErr  error
 	closed   bool
 	lastSQL  string
@@ -118,6 +119,9 @@ func (p *fakePool) Query(_ context.Context, sql string, args ...any) (pgx.Rows, 
 			return &fakeRows{}, nil
 		}
 		return p.keyRows, nil
+	}
+	if p.pageErr != nil {
+		return nil, p.pageErr
 	}
 	p.lastSQL = sql
 	p.lastArgs = args

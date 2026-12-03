@@ -404,7 +404,7 @@ func TestTableCell_Errors(t *testing.T) {
 		{name: "negative row", pool: &fakePool{}, query: TableQuery{}, row: -1},
 		{name: "negative column", pool: &fakePool{}, query: TableQuery{}, column: -1},
 		{name: "invalid table query", pool: &fakePool{rows: dataRows(), colRows: colsFor("id")}, query: TableQuery{Schema: "s", Table: "t", Filters: []Filter{{Column: "missing", Op: "eq"}}}},
-		{name: "database query", pool: &fakePool{queryErr: errors.New("boom")}, query: TableQuery{Schema: "s", Table: "t"}},
+		{name: "database query", pool: &fakePool{rows: dataRows(), pageErr: errors.New("boom")}, query: TableQuery{Schema: "s", Table: "t"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &Pool{pool: tc.pool, rowCap: 100}
@@ -416,7 +416,7 @@ func TestTableCell_Errors(t *testing.T) {
 }
 
 func TestTableRows_QueryError(t *testing.T) {
-	p := &Pool{pool: &fakePool{queryErr: errors.New("boom")}, rowCap: 10}
+	p := &Pool{pool: &fakePool{rows: dataRows(), pageErr: errors.New("boom")}, rowCap: 10}
 	if _, err := p.TableRows(context.Background(), TableQuery{Schema: "s", Table: "t", Limit: 10}); err == nil {
 		t.Fatal("expected query error")
 	}
@@ -480,7 +480,7 @@ func TestTableRows_DeterministicOrder(t *testing.T) {
 		{name: "sort then pk tiebreak", query: TableQuery{Sort: "email"}, keys: keysFor("r", "id"), cols: []string{"id", "email"}, want: `ORDER BY "email" ASC, "id" LIMIT`},
 		{name: "desc sort then pk tiebreak", query: TableQuery{Sort: "email", Desc: true}, keys: keysFor("r", "id"), cols: []string{"id", "email"}, want: `ORDER BY "email" DESC, "id" LIMIT`},
 		{name: "sort on pk not repeated", query: TableQuery{Sort: "id"}, keys: keysFor("r", "id"), cols: []string{"id"}, want: `ORDER BY "id" ASC LIMIT`},
-		{name: "no pk table uses ctid", keys: keysFor("r"), want: `ORDER BY ctid LIMIT`},
+		{name: "no pk table uses tableoid ctid (inheritance children share ctids)", keys: keysFor("r"), want: `ORDER BY tableoid, ctid LIMIT`},
 		{name: "no pk matview uses ctid", keys: keysFor("m"), want: `ORDER BY ctid LIMIT`},
 		{name: "no pk partitioned uses tableoid ctid", keys: keysFor("p"), want: `ORDER BY tableoid, ctid LIMIT`},
 		{name: "view orders by all columns as text", keys: keysFor("v"), cols: []string{"id", "doc"}, want: `ORDER BY "id"::text, "doc"::text LIMIT`},
@@ -521,6 +521,7 @@ func TestTableCell_UsesSamePageOrder(t *testing.T) {
 
 func TestTableRows_OrderKeyErrors(t *testing.T) {
 	for name, fp := range map[string]*fakePool{
+		"query":          {queryErr: errors.New("boom")},
 		"scan":           {rows: dataRows(), keyRows: &fakeRows{data: [][]any{{"r", "id"}}, scanErr: errors.New("scan")}},
 		"rows err":       {rows: dataRows(), keyRows: &fakeRows{errErr: errors.New("cursor")}},
 		"view no column": {rows: dataRows(), keyRows: keysFor("v"), colRows: &fakeRows{}},

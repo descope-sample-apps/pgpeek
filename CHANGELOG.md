@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.2](https://github.com/descope-sample-apps/pgpeek/compare/v0.15.1...v0.15.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **db:** order table rows deterministically so CSV export does not 409 ([#103](https://github.com/descope-sample-apps/pgpeek/issues/103)) ([8af8a36](https://github.com/descope-sample-apps/pgpeek/commit/8af8a3616ce435219680ee6f0ff776f1ec115203))
+
 ## [0.15.1](https://github.com/descope-sample-apps/pgpeek/compare/v0.15.0...v0.15.1) (2026-10-29)
 
 

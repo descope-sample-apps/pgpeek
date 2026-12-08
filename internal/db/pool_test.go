@@ -84,7 +84,9 @@ type fakePool struct {
 	rows     pgx.Rows // data rows
 	colRows  pgx.Rows // rows for the information_schema.columns validation query
 	fkRows   pgx.Rows // rows for the foreign-key introspection query
+	keyRows  pgx.Rows // rows for the primary-key/relkind order query; nil = unknown relation
 	queryErr error
+	pageErr  error // fails only the final page/data query
 	pingErr  error
 	closed   bool
 	lastSQL  string
@@ -111,6 +113,15 @@ func (p *fakePool) Query(_ context.Context, sql string, args ...any) (pgx.Rows, 
 	}
 	if p.fkRows != nil && strings.Contains(sql, "table_constraints") {
 		return p.fkRows, nil
+	}
+	if strings.Contains(sql, "indisprimary") {
+		if p.keyRows == nil {
+			return &fakeRows{}, nil
+		}
+		return p.keyRows, nil
+	}
+	if p.pageErr != nil {
+		return nil, p.pageErr
 	}
 	p.lastSQL = sql
 	p.lastArgs = args

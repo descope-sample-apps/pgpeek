@@ -152,6 +152,19 @@ JOIN information_schema.constraint_column_usage ccu
 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = $1 AND tc.table_name = $2
 ORDER BY kcu.column_name`
 
+// Primary-key columns of a relation in key order, plus its relkind. Relations
+// without a primary key yield a single row with an empty column name; an
+// unknown relation yields no rows.
+const orderKeySQL = `
+SELECT c.relkind::text, COALESCE(a.attname::text, '')
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
+LEFT JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) ON true
+LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+WHERE n.nspname = $1 AND c.relname = $2
+ORDER BY k.ord`
+
 // Tables lists all browsable tables and views.
 func (p *Pool) Tables(ctx context.Context) ([]TableInfo, bool, error) {
 	rows, err := p.pool.Query(ctx, tablesSQL)
@@ -329,13 +342,16 @@ func (p *Pool) tableSQL(ctx context.Context, q TableQuery) (string, []any, error
 		valid map[string]bool
 		names []string
 	)
-	if q.Search != "" || len(q.Filters) > 0 || q.Sort != "" {
+	loadColumns := func() error {
+		if names != nil {
+			return nil
+		}
 		cols, truncated, err := p.Columns(ctx, q.Schema, q.Table)
 		if err != nil {
-			return "", nil, err
+			return err
 		}
 		if truncated {
-			return "", nil, fmt.Errorf("relation %s column catalog exceeds result limit", ident)
+			return fmt.Errorf("relation %s column catalog exceeds result limit", ident)
 		}
 		valid = make(map[string]bool, len(cols))
 		for _, c := range cols {
@@ -343,7 +359,13 @@ func (p *Pool) tableSQL(ctx context.Context, q TableQuery) (string, []any, error
 			names = append(names, c.Name)
 		}
 		if len(names) == 0 {
-			return "", nil, fmt.Errorf("relation %s has no columns", ident)
+			return fmt.Errorf("relation %s has no columns", ident)
+		}
+		return nil
+	}
+	if q.Search != "" || len(q.Filters) > 0 || q.Sort != "" {
+		if err := loadColumns(); err != nil {
+			return "", nil, err
 		}
 	}
 
@@ -384,17 +406,85 @@ func (p *Pool) tableSQL(ctx context.Context, q TableQuery) (string, []any, error
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
+	var order []string
+	sortKey := ""
 	if q.Sort != "" {
 		if !valid[q.Sort] {
 			return "", nil, fmt.Errorf("unknown sort column %q", q.Sort)
 		}
-		sql += " ORDER BY " + pgx.Identifier{q.Sort}.Sanitize()
+		sortKey = pgx.Identifier{q.Sort}.Sanitize()
+		dir := " ASC"
 		if q.Desc {
-			sql += " DESC"
-		} else {
-			sql += " ASC"
+			dir = " DESC"
 		}
+		order = append(order, sortKey+dir)
+	}
+	keys, err := p.orderKeys(ctx, q, func() ([]string, error) {
+		if err := loadColumns(); err != nil {
+			return nil, err
+		}
+		return names, nil
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	for _, k := range keys {
+		if k != sortKey {
+			order = append(order, k)
+		}
+	}
+	if len(order) > 0 {
+		sql += " ORDER BY " + strings.Join(order, ", ")
 	}
 	sql += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
 	return sql, args, nil
+}
+
+// orderKeys returns ORDER BY expressions that give the relation a total,
+// repeatable row order, so a page re-read by row index (TableCell, CSV export)
+// sees the same row: the primary key when there is one, else the physical row
+// id for heap relations, else every column's text form (views, foreign tables;
+// text because not every type has a btree ordering). An unknown relation gets
+// no keys and the page query itself reports the error.
+func (p *Pool) orderKeys(ctx context.Context, q TableQuery, columns func() ([]string, error)) ([]string, error) {
+	rows, err := p.pool.Query(ctx, orderKeySQL, q.Schema, q.Table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var relkind string
+	var keys []string
+	for rows.Next() {
+		var kind, column string
+		if err := rows.Scan(&kind, &column); err != nil {
+			return nil, err
+		}
+		relkind = kind
+		if column != "" {
+			keys = append(keys, pgx.Identifier{column}.Sanitize())
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(keys) > 0 {
+		return keys, nil
+	}
+	switch relkind {
+	case "":
+		return nil, nil
+	case "m":
+		return []string{"ctid"}, nil
+	case "r", "p": // a parent's scan includes inheritance children/partitions, whose ctids overlap
+		return []string{"tableoid", "ctid"}, nil
+	}
+	names, err := columns()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range names {
+		keys = append(keys, pgx.Identifier{c}.Sanitize()+"::text")
+	}
+	return keys, nil
 }

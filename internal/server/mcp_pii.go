@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/netip"
 	"regexp"
 )
 
@@ -13,9 +15,11 @@ import (
 var (
 	piiColumn  = regexp.MustCompile(`(?i)(email|phone|ip|remote|address|addr|name|lat|long|city|street|zip)`)
 	safeColumn = regexp.MustCompile(`(?i)^(user_?id|project_?id|tenant_?id|actor_?id|id|action|method|type|occurred|created|country|geo_country|count|n)$`)
-	emailValue = regexp.MustCompile(`[^@\s]+@[^@\s]+\.[^@\s]+`)
+	emailValue = regexp.MustCompile(`[^@\s,;<>()\[\]"']+@[^@\s,;<>()\[\]"']+`)
 	ipv4Value  = regexp.MustCompile(`\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b`)
-	ipv6Value  = regexp.MustCompile(`(?i)\b([0-9a-f]{1,4}:[0-9a-f]{1,4}):[0-9a-f:]{3,}\b`)
+	// IPv6 candidates (two or more colons) are confirmed with netip.ParseAddr,
+	// so compressed forms like fe80::1 are caught and timestamps are not.
+	ipv6Candidate = regexp.MustCompile(`(?i)[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}`)
 )
 
 const maskedValue = "<masked>"
@@ -67,9 +71,17 @@ func maskPIIJSON(value any, safe bool) any {
 	case string:
 		return maskPIIText(v, safe)
 	case map[string]any:
+		// Keys get the same treatment as column names (row_to_json output),
+		// and are masked themselves in case they hold an email or address.
+		masked := make(map[string]any, len(v))
 		for k, item := range v {
-			v[k] = maskPIIJSON(item, safe)
+			if !safeColumn.MatchString(k) && piiColumn.MatchString(k) {
+				masked[maskPIIText(k, safe)] = maskedValue
+				continue
+			}
+			masked[maskPIIText(k, safe)] = maskPIIJSON(item, safe)
 		}
+		return masked
 	case []any:
 		for i, item := range v {
 			v[i] = maskPIIJSON(item, safe)
@@ -84,5 +96,12 @@ func maskPIIText(text string, safe bool) string {
 		return text
 	}
 	text = ipv4Value.ReplaceAllString(text, "${1}.${2}.x.x")
-	return ipv6Value.ReplaceAllString(text, "${1}:x")
+	return ipv6Candidate.ReplaceAllStringFunc(text, func(candidate string) string {
+		addr, err := netip.ParseAddr(candidate)
+		if err != nil {
+			return candidate
+		}
+		a := addr.As16()
+		return fmt.Sprintf("%x:%x:x", uint16(a[0])<<8|uint16(a[1]), uint16(a[2])<<8|uint16(a[3]))
+	})
 }

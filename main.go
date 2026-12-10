@@ -61,6 +61,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		server.BuildInfo(version, commit, buildDate),
 		server.MCPUnmasked(cfg.MCPUnmasked),
 	}
+	if cfg.MCPUnmasked {
+		log.Warn("MCP query result PII masking disabled (PGPEEK_MCP_UNMASKED=true)")
+	}
 	if cfg.CloudflareAccessTeamDomain != "" {
 		serverOptions = append(serverOptions, server.WithCloudflareAccessVerifier(
 			server.NewCloudflareAccessVerifier(signalCtx, cfg.CloudflareAccessTeamDomain, cfg.CloudflareAccessAUD)))

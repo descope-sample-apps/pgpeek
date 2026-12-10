@@ -4,12 +4,14 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Config is the fully-resolved application configuration.
@@ -99,7 +101,7 @@ func Load() (*Config, error) {
 		// setting to override that default for unusually large schemas.
 		CatalogLimitBytes:          envInt("PGPEEK_CATALOG_LIMIT_BYTES", 0),
 		RequireCloudflareAccess:    envBool("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", false),
-		CloudflareAccessTeamDomain: strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(os.Getenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN")), "https://"), "/"),
+		CloudflareAccessTeamDomain: cloudflareTeamDomain(os.Getenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN")),
 		CloudflareAccessAUD:        splitList(os.Getenv("PGPEEK_CLOUDFLARE_ACCESS_AUD")),
 		MCPUnmasked:                envBool("PGPEEK_MCP_UNMASKED", false),
 		MCPAuth:                    mcpAuth,
@@ -128,6 +130,9 @@ func (c *Config) validate() error {
 	}
 	if (c.Server.TLSCertFile == "") != (c.Server.TLSKeyFile == "") {
 		return errors.New("PGPEEK_TLS_CERT_FILE and PGPEEK_TLS_KEY_FILE must be set together")
+	}
+	if c.CloudflareAccessTeamDomain == "" && len(c.CloudflareAccessAUD) > 0 {
+		return errors.New("PGPEEK_CLOUDFLARE_ACCESS_AUD requires PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN")
 	}
 	if c.CloudflareAccessTeamDomain != "" {
 		if !c.RequireCloudflareAccess {
@@ -168,8 +173,15 @@ func env(key, def string) string {
 	return def
 }
 
+// cloudflareTeamDomain strips an optional https:// prefix and trailing slash.
+// A value that strips to nothing is kept raw so validation rejects it.
+func cloudflareTeamDomain(raw string) string {
+	raw = strings.TrimSpace(raw)
+	return cmp.Or(strings.TrimSuffix(strings.TrimPrefix(raw, "https://"), "/"), raw)
+}
+
 func splitList(v string) []string {
-	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' })
+	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 }
 
 func envInt(key string, def int) int {

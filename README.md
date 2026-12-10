@@ -451,21 +451,30 @@ unverified email header everywhere (UI and audit log).
 
 ### Audit log and MCP data masking
 
-Every MCP tool call logs one `mcp tool` line and every `POST /api/query` logs one
-`api query` line with `identity`, `tool`, `databaseID`, `sql`, `rows`, `ms`, and
-`error`. The SQL has comments and string, dollar-quoted, and numeric literals
-replaced, so values from `WHERE` clauses never reach the logs. MCP identity is
-the verified Cloudflare Access identity, else the Descope token subject, else
-the Cloudflare email header.
+Every MCP tool call that reaches its handler logs one `mcp tool` line, and every
+`POST /api/query` that reaches the database logs one `api query` line, with
+`identity`, `tool`, `databaseID`, `sql`, `rows`, `ms`, and `error`. `rows` is the
+result row count for queries, and the number of databases, tables, or columns
+returned for the metadata tools. The SQL has comments and string, dollar-quoted,
+and numeric literals replaced (digits inside quoted identifiers too), so string
+and number values from `WHERE` clauses never reach the logs; `true`, `false`,
+and `NULL` stay visible. MCP identity is the verified Cloudflare Access
+identity, else the Descope token subject, else the unverified Cloudflare email
+header (only when JWT verification is not configured).
 
 MCP `query` results are masked before they reach the agent unless
 `PGPEEK_MCP_UNMASKED=true`. Columns whose name contains email, phone, ip,
 remote, address, addr, name, lat, long, city, street, or zip become
-`<masked>`. In other columns (including strings inside JSON values), emails
-become `<email>`, IPv4 keeps its first two octets (`10.1.x.x`), and IPv6 keeps
-its first two groups. ID-like columns (`id`, `user_id`, `project_id`,
-`tenant_id`, `actor_id`, `action`, `method`, `type`, `created`, `country`,
-`count`, ...) only get email masking.
+`<masked>`; the same rule applies to keys inside JSON values (for example
+`row_to_json` output). In other columns, strings (including JSON keys and
+values) have emails replaced with `<email>`, IPv4 cut to its first two octets
+(`10.1.x.x`), and IPv6, compressed forms included, cut to its first two groups.
+ID-like columns (`id`, `user_id`, `project_id`, `tenant_id`, `actor_id`,
+`action`, `method`, `type`, `created`, `country`, `count`, ...) only get email
+masking. MCP query error messages get the same email and IP masking. Masking is
+name and pattern based: it keeps accidental personal data out of agent
+transcripts, it does not stop a user from aliasing a column on purpose, and that
+query is still audited under their identity.
 
 ## Managing preset queries
 

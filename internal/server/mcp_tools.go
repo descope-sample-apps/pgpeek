@@ -138,6 +138,10 @@ func (s *Server) mcpQuery(ctx context.Context, _ *mcp.CallToolRequest, input mcp
 	if err != nil {
 		s.log.Error("mcp query", "databaseID", databaseID, "err", err)
 		message := queryErrorMessage(err)
+		if !s.mcpUnmasked {
+			// PostgreSQL errors can echo the offending value (invalid input syntax).
+			message = maskPIIText(message, false)
+		}
 		if len(message) > maxMCPErrorBytes {
 			message = "database query failed: error detail exceeds limit"
 		}

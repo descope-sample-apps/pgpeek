@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -158,7 +159,7 @@ func connectMCPWithHeader(t *testing.T, ts *httptest.Server, header http.Header)
 func piiQuerier() *fakeQuerier {
 	return &fakeQuerier{result: &db.Result{
 		Columns:  []string{"id", "email", "note", "payload"},
-		Rows:     [][]any{{int64(7), "bob@example.com", "from 10.1.2.3 by carol@example.com", json.RawMessage(`{"ip":"2001:db8:1:2::1"}`)}},
+		Rows:     [][]any{{int64(7), "bob@example.com", "from 10.1.2.3 by carol@example.com", json.RawMessage(`{"seen":"2001:db8:1:2::1"}`)}},
 		RowCount: 1,
 	}}
 }
@@ -170,7 +171,7 @@ func TestMCPQueryMasksPIIAndAuditsVerifiedIdentity(t *testing.T) {
 	session := connectMCPWithHeader(t, ts, http.Header{cloudflareAccessJWTHeader: {cloudflareToken(t, idp, nil)}})
 
 	output := decodeMCPOutput[mcpQueryOutput](t, callMCPTool(t, session, "query", map[string]any{"sql": auditSQL}))
-	want := []any{float64(7), "<masked>", "from 10.1.x.x by <email>", map[string]any{"ip": "2001:db8:x"}}
+	want := []any{float64(7), "<masked>", "from 10.1.x.x by <email>", map[string]any{"seen": "2001:db8:x"}}
 	got, _ := json.Marshal(output.Rows[0])
 	wantJSON, _ := json.Marshal(want)
 	if string(got) != string(wantJSON) {
@@ -246,12 +247,42 @@ func TestMCPIdentityFallbacks(t *testing.T) {
 		{"no request", nil, "anonymous"},
 		{"no extra", &mcp.CallToolRequest{}, "anonymous"},
 		{"descope token", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: "U1"}}}, "U1"},
-		{"email header", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{Header: http.Header{cloudflareAccessEmailHeader: {"a@example.com"}}}}, "a@example.com"},
+		{"email header", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{Header: http.Header{cloudflareAccessEmailHeader: {" a@example.com "}}}}, "a@example.com"},
+		{"blank email header", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{Header: http.Header{cloudflareAccessEmailHeader: {"  "}}}}, "anonymous"},
 		{"nothing", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{}}, "anonymous"},
 	}
 	for _, tc := range cases {
 		if got := mcpIdentity(context.Background(), tc.req); got != tc.want {
 			t.Errorf("%s: mcpIdentity = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestCloudflareAccessVerifierEnforcedWithoutRequireFlag(t *testing.T) {
+	ts, _, _ := newCloudflareJWTTestServer(t, &fakeQuerier{}, RequireCloudflareAccess(false))
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/user", nil)
+	req.Header.Set(cloudflareAccessEmailHeader, "mallory@example.com")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 whenever a verifier is configured", resp.StatusCode)
+	}
+}
+
+func TestMCPQueryErrorMasksValuesAndAuditsDefaultDatabase(t *testing.T) {
+	q := &fakeQuerier{err: &pgconn.PgError{Message: `invalid input syntax for type integer: "bob@example.com"`, Code: "22P02"}}
+	ts, idp, logs := newCloudflareJWTTestServer(t, q)
+	session := connectMCPWithHeader(t, ts, http.Header{cloudflareAccessJWTHeader: {cloudflareToken(t, idp, nil)}})
+
+	result := callMCPTool(t, session, "query", map[string]any{"sql": "select email::int from users"})
+	if text := mcpText(t, result); !result.IsError || strings.Contains(text, "bob@example.com") || !strings.Contains(text, "<email>") {
+		t.Fatalf("error result = %v %q, want masked error", result.IsError, text)
+	}
+	line := auditLine(t, logs.String(), "mcp tool")
+	if line["databaseID"] != "primary" || line["error"] != true {
+		t.Fatalf("audit line = %v, want default databaseID on failure", line)
 	}
 }

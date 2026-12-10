@@ -24,6 +24,10 @@ func TestMaskPIIValue(t *testing.T) {
 		{"detail", json.RawMessage(`{"to":["x@y.io"],"n":12345678901234567890}`), `{"n":12345678901234567890,"to":["\u003cemail\u003e"]}`},
 		{"detail", json.RawMessage(`"10.1.2.3/32"`), `"10.1.x.x/32"`},
 		{"detail", json.RawMessage(`{bad`), "<masked>"},
+		{"detail", "from 2001:db8::1 and fe80::1 and ::1 at 12:34:56", "from 2001:db8:x and fe80:0:x and 0:0:x at 12:34:56"},
+		{"detail", "alice@x.com,bob@y.org;carol@localhost", "<email>,<email>;<email>"},
+		{"detail", json.RawMessage(`{"name":"Ann","Phone":"555","alice@x.com":true,"nested":{"user_id":"U1","city":"X"}}`),
+			`{"\u003cemail\u003e":true,"Phone":"\u003cmasked\u003e","name":"\u003cmasked\u003e","nested":{"city":"\u003cmasked\u003e","user_id":"U1"}}`},
 	}
 	for _, tc := range cases {
 		got := maskPIIValue(tc.column, tc.value)

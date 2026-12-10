@@ -309,6 +309,9 @@ func TestMaskLiterals(t *testing.T) {
 		"select * from users where email = 'a@b.com' and id = 42":    "select * from users where email = '' and id = 0",
 		"SELECT x1, $1, 3.14e-2, .5 FROM t2 -- secret 'c'\nLIMIT 10": "SELECT x1, $1, 0, 0 FROM t2 LIMIT 0",
 		`select E'it\'s', $$body$$, "Col 1" from "T"`:                `select E'', , Col 0 from T`,
+		"1$$secret$$":                       "0",
+		"select 1.5$tag$secret$tag$, a1$$x": "select 0 , a1$$x",
+		"select $1$$x":                      "select $1$$x",
 	}
 	for in, want := range cases {
 		if got := MaskLiterals(in); got != want {

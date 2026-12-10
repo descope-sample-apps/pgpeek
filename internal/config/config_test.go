@@ -190,6 +190,15 @@ func TestValidate_Errors(t *testing.T) {
 			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
 			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "team.cloudflareaccess.com")
 		}},
+		{"cf aud without team", func(t *testing.T) {
+			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud")
+		}},
+		{"cf team strips to empty", func(t *testing.T) {
+			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "https://")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud")
+		}},
 		{"cf team with path", func(t *testing.T) {
 			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
 			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "team.cloudflareaccess.com/x")
@@ -250,13 +259,13 @@ func TestLoad_CloudflareAccessJWT(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://h/db")
 	t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
 	t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "https://team.cloudflareaccess.com/")
-	t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud1, aud2")
+	t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud1,\r\naud2")
 	t.Setenv("PGPEEK_MCP_UNMASKED", "true")
 	c, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.CloudflareAccessTeamDomain != "team.cloudflareaccess.com" || len(c.CloudflareAccessAUD) != 2 || c.CloudflareAccessAUD[1] != "aud2" || !c.MCPUnmasked {
+	if c.CloudflareAccessTeamDomain != "team.cloudflareaccess.com" || len(c.CloudflareAccessAUD) != 2 || c.CloudflareAccessAUD[0] != "aud1" || c.CloudflareAccessAUD[1] != "aud2" || !c.MCPUnmasked {
 		t.Errorf("cloudflare access config = %q %q %v", c.CloudflareAccessTeamDomain, c.CloudflareAccessAUD, c.MCPUnmasked)
 	}
 }

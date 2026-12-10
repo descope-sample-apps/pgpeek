@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,7 +22,7 @@ func mcpIdentity(ctx context.Context, req *mcp.CallToolRequest) string {
 	if req.Extra.TokenInfo != nil && req.Extra.TokenInfo.UserID != "" {
 		return req.Extra.TokenInfo.UserID
 	}
-	if email := req.Extra.Header.Get(cloudflareAccessEmailHeader); email != "" {
+	if email := strings.TrimSpace(req.Extra.Header.Get(cloudflareAccessEmailHeader)); email != "" {
 		return email
 	}
 	return "anonymous"

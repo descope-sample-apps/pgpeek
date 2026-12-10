@@ -40,7 +40,7 @@ func (s *Server) mcpHandler() http.Handler {
 		Description: "List user-facing tables and views in a configured database. Omit databaseId to use the default database.",
 		Annotations: annotations,
 	}, audited(s, "list_tables", s.mcpListTables, func(in mcpDatabaseInput, out mcpListTablesOutput) (string, string, int) {
-		return cmp.Or(out.DatabaseID, in.DatabaseID), "", len(out.Tables)
+		return cmp.Or(out.DatabaseID, in.DatabaseID, s.registry.DefaultID()), "", len(out.Tables)
 	}))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "describe_table",
@@ -48,7 +48,7 @@ func (s *Server) mcpHandler() http.Handler {
 		Description: "Return columns and single-column foreign keys for a table or view. Omit databaseId to use the default database.",
 		Annotations: annotations,
 	}, audited(s, "describe_table", s.mcpDescribeTable, func(in mcpDescribeTableInput, out mcpDescribeTableOutput) (string, string, int) {
-		return cmp.Or(out.DatabaseID, in.DatabaseID), "", len(out.Columns)
+		return cmp.Or(out.DatabaseID, in.DatabaseID, s.registry.DefaultID()), "", len(out.Columns)
 	}))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "query",
@@ -56,7 +56,7 @@ func (s *Server) mcpHandler() http.Handler {
 		Description: "Run one read-only SELECT, WITH, VALUES, TABLE, or EXPLAIN statement. Writes and multiple statements are rejected; results are row-capped.",
 		Annotations: annotations,
 	}, audited(s, "query", s.mcpQuery, func(in mcpQueryInput, out mcpQueryOutput) (string, string, int) {
-		return cmp.Or(out.DatabaseID, in.DatabaseID), in.SQL, out.RowCount
+		return cmp.Or(out.DatabaseID, in.DatabaseID, s.registry.DefaultID()), in.SQL, out.RowCount
 	}))
 
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {

@@ -32,7 +32,7 @@ func cloudflareAccessUser(r *http.Request) currentUser {
 // verifier the Cf-Access-Jwt-Assertion JWT must verify and its identity is
 // stored in the request context; without one, header presence is enough.
 func requireCloudflareAccess(require bool, verifier *CloudflareAccessVerifier, log *slog.Logger, next http.Handler) http.Handler {
-	if !require {
+	if !require && verifier == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

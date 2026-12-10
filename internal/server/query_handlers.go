@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -150,7 +151,14 @@ func (s *Server) readOnlyResult(w http.ResponseWriter, r *http.Request) (*db.Res
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.queryWait)
 	defer cancel()
+	started := time.Now()
 	res, err := pool.Query(ctx, sql)
+	rows := 0
+	if res != nil {
+		rows = res.RowCount
+	}
+	databaseID := cmp.Or(strings.TrimSpace(r.URL.Query().Get("db")), s.registry.DefaultID())
+	s.audit(r.Context(), "api query", identityOrAnonymous(cloudflareAccessUser(r)), "query", databaseID, sql, rows, started, err)
 	if err != nil {
 		s.log.Error("query", "err", err)
 		writeQueryError(w, err)

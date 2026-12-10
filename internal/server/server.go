@@ -18,6 +18,8 @@ type Server struct {
 	queryWait               time.Duration
 	exportSlots             chan struct{}
 	requireCloudflareAccess bool
+	cloudflareAccess        *CloudflareAccessVerifier
+	mcpUnmasked             bool
 	mcpAuthorization        *MCPAuthorization
 	version                 string
 	commit                  string
@@ -28,6 +30,17 @@ type Option func(*Server)
 
 func RequireCloudflareAccess(require bool) Option {
 	return func(s *Server) { s.requireCloudflareAccess = require }
+}
+
+// WithCloudflareAccessVerifier makes RequireCloudflareAccess verify the
+// Cf-Access-Jwt-Assertion JWT instead of only checking header presence.
+func WithCloudflareAccessVerifier(v *CloudflareAccessVerifier) Option {
+	return func(s *Server) { s.cloudflareAccess = v }
+}
+
+// MCPUnmasked disables PII masking of MCP query results.
+func MCPUnmasked(unmasked bool) Option {
+	return func(s *Server) { s.mcpUnmasked = unmasked }
 }
 
 func Version(version string) Option {
@@ -109,7 +122,7 @@ func (s *Server) Routes() http.Handler {
 	// Static UI
 	mux.Handle("GET /", staticHandler(s.web, s.version))
 
-	return securityHeaders(logging(s.log, requireCloudflareAccess(s.requireCloudflareAccess, mux)))
+	return securityHeaders(logging(s.log, requireCloudflareAccess(s.requireCloudflareAccess, s.cloudflareAccess, s.log, mux)))
 }
 
 func (s *Server) handleUser(w http.ResponseWriter, r *http.Request) {

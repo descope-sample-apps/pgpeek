@@ -18,6 +18,9 @@ type currentUser struct {
 }
 
 func cloudflareAccessUser(r *http.Request) currentUser {
+	if u, ok := currentUserFromContext(r.Context()); ok {
+		return u
+	}
 	email := strings.TrimSpace(r.Header.Get(cloudflareAccessEmailHeader))
 	if email == "" && strings.TrimSpace(r.Header.Get(cloudflareAccessJWTHeader)) == "" {
 		return currentUser{Provider: "anonymous"}
@@ -25,16 +28,33 @@ func cloudflareAccessUser(r *http.Request) currentUser {
 	return currentUser{Provider: "cloudflare-access", Email: email}
 }
 
-func requireCloudflareAccess(require bool, next http.Handler) http.Handler {
+// requireCloudflareAccess rejects requests without Cloudflare Access. With a
+// verifier the Cf-Access-Jwt-Assertion JWT must verify and its identity is
+// stored in the request context; without one, header presence is enough.
+func requireCloudflareAccess(require bool, verifier *CloudflareAccessVerifier, log *slog.Logger, next http.Handler) http.Handler {
 	if !require {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isCloudflareAccessExemptRequest(r) || cloudflareAccessUser(r).Provider == "cloudflare-access" {
+		if isCloudflareAccessExemptRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		http.Error(w, "cloudflare access required", http.StatusForbidden)
+		if verifier == nil {
+			if cloudflareAccessUser(r).Provider == "cloudflare-access" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			http.Error(w, "cloudflare access required", http.StatusForbidden)
+			return
+		}
+		identity, err := verifier.verify(r.Context(), strings.TrimSpace(r.Header.Get(cloudflareAccessJWTHeader)))
+		if err != nil {
+			log.Warn("cloudflare access rejected", "path", r.URL.Path, "err", err)
+			http.Error(w, "cloudflare access required", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, withCurrentUser(r, currentUser{Provider: "cloudflare-access", Email: identity}))
 	})
 }
 

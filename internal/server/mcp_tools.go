@@ -151,6 +151,9 @@ func (s *Server) mcpQuery(ctx context.Context, _ *mcp.CallToolRequest, input mcp
 		Truncated:  result.Truncated,
 		ElapsedMS:  result.ElapsedMS,
 	}
+	if !s.mcpUnmasked {
+		output.Rows = maskPIIRows(output.Columns, output.Rows)
+	}
 	output, err = capMCPQueryOutput(output)
 	return mcpStructuredOutput("Query completed. The result is available in structuredContent.", output, err)
 }

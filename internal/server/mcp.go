@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"io"
 	"net/http"
 
@@ -30,25 +31,33 @@ func (s *Server) mcpHandler() http.Handler {
 		Title:       "List databases",
 		Description: "List the configured pgpeek database IDs and display names. No credentials or connection strings are returned.",
 		Annotations: annotations,
-	}, s.mcpListDatabases)
+	}, audited(s, "list_databases", s.mcpListDatabases, func(_ mcpListDatabasesInput, out mcpListDatabasesOutput) (string, string, int) {
+		return "", "", len(out.Databases)
+	}))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_tables",
 		Title:       "List tables",
 		Description: "List user-facing tables and views in a configured database. Omit databaseId to use the default database.",
 		Annotations: annotations,
-	}, s.mcpListTables)
+	}, audited(s, "list_tables", s.mcpListTables, func(in mcpDatabaseInput, out mcpListTablesOutput) (string, string, int) {
+		return cmp.Or(out.DatabaseID, in.DatabaseID), "", len(out.Tables)
+	}))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "describe_table",
 		Title:       "Describe table",
 		Description: "Return columns and single-column foreign keys for a table or view. Omit databaseId to use the default database.",
 		Annotations: annotations,
-	}, s.mcpDescribeTable)
+	}, audited(s, "describe_table", s.mcpDescribeTable, func(in mcpDescribeTableInput, out mcpDescribeTableOutput) (string, string, int) {
+		return cmp.Or(out.DatabaseID, in.DatabaseID), "", len(out.Columns)
+	}))
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "query",
 		Title:       "Run read-only SQL",
 		Description: "Run one read-only SELECT, WITH, VALUES, TABLE, or EXPLAIN statement. Writes and multiple statements are rejected; results are row-capped.",
 		Annotations: annotations,
-	}, s.mcpQuery)
+	}, audited(s, "query", s.mcpQuery, func(in mcpQueryInput, out mcpQueryOutput) (string, string, int) {
+		return cmp.Or(out.DatabaseID, in.DatabaseID), in.SQL, out.RowCount
+	}))
 
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server

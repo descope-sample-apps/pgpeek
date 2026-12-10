@@ -303,3 +303,16 @@ func TestFirstKeywordEmpty(t *testing.T) {
 		t.Errorf("firstKeyword of only-parens = %q, want empty", got)
 	}
 }
+
+func TestMaskLiterals(t *testing.T) {
+	cases := map[string]string{
+		"select * from users where email = 'a@b.com' and id = 42":    "select * from users where email = '' and id = 0",
+		"SELECT x1, $1, 3.14e-2, .5 FROM t2 -- secret 'c'\nLIMIT 10": "SELECT x1, $1, 0, 0 FROM t2 LIMIT 0",
+		`select E'it\'s', $$body$$, "Col 1" from "T"`:                `select E'', , Col 0 from T`,
+	}
+	for in, want := range cases {
+		if got := MaskLiterals(in); got != want {
+			t.Errorf("MaskLiterals(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

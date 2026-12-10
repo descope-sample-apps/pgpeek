@@ -19,7 +19,8 @@ func clearEnv(t *testing.T) {
 		"PGPEEK_MAX_CONNS", "PGPEEK_STATEMENT_TIMEOUT", "PGPEEK_IDLE_TX_TIMEOUT",
 		"PGPEEK_DB_IAM_AUTH", "PGPEEK_AWS_REGION", "AWS_REGION",
 		"PGPEEK_STORE_PATH", "PGPEEK_ROW_CAP",
-		"PGPEEK_REQUIRE_CLOUDFLARE_ACCESS",
+		"PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN",
+		"PGPEEK_CLOUDFLARE_ACCESS_AUD", "PGPEEK_MCP_UNMASKED",
 		"DESCOPE_MCP_SERVER_WELL_KNOWN_URL", "DESCOPE_CONFIG_URL",
 		"PGPEEK_MCP_SERVER_URL", "PGPEEK_MCP_REQUIRED_SCOPES",
 		"PGPEEK_DATABASE_URLS", "PGPEEK_DATABASE_IDS", "PGPEEK_DATABASE_NAMES",
@@ -181,6 +182,19 @@ func TestValidate_Errors(t *testing.T) {
 		{"iam without region", func(t *testing.T) { t.Setenv("PGPEEK_DB_IAM_AUTH", "true") }},
 		{"tls cert only", func(t *testing.T) { t.Setenv("PGPEEK_TLS_CERT_FILE", "/c.pem") }},
 		{"tls key only", func(t *testing.T) { t.Setenv("PGPEEK_TLS_KEY_FILE", "/k.pem") }},
+		{"cf team without require", func(t *testing.T) {
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "team.cloudflareaccess.com")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud")
+		}},
+		{"cf team without aud", func(t *testing.T) {
+			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "team.cloudflareaccess.com")
+		}},
+		{"cf team with path", func(t *testing.T) {
+			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "team.cloudflareaccess.com/x")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud")
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -228,5 +242,21 @@ func TestEnvHelperFallbacks(t *testing.T) {
 	}
 	if c.DB.IAMAuth {
 		t.Error("IAMAuth should fall back to false on garbage")
+	}
+}
+
+func TestLoad_CloudflareAccessJWT(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("DATABASE_URL", "postgres://h/db")
+	t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
+	t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "https://team.cloudflareaccess.com/")
+	t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud1, aud2")
+	t.Setenv("PGPEEK_MCP_UNMASKED", "true")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.CloudflareAccessTeamDomain != "team.cloudflareaccess.com" || len(c.CloudflareAccessAUD) != 2 || c.CloudflareAccessAUD[1] != "aud2" || !c.MCPUnmasked {
+		t.Errorf("cloudflare access config = %q %q %v", c.CloudflareAccessTeamDomain, c.CloudflareAccessAUD, c.MCPUnmasked)
 	}
 }

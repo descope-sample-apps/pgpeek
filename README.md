@@ -179,7 +179,10 @@ supplied from mounted files so they do not live in manifests.
 | `PGPEEK_SHUTDOWN_TIMEOUT`    | `15s`                | Graceful-shutdown grace period.                                       |
 | `PGPEEK_TLS_CERT_FILE`       | —                    | Enable HTTPS (set together with the key). Otherwise serve plain HTTP behind a TLS-terminating ingress. |
 | `PGPEEK_TLS_KEY_FILE`        | —                    | TLS private key path.                                                 |
-| `PGPEEK_REQUIRE_CLOUDFLARE_ACCESS` | `false`       | Return 403 unless Cloudflare Access headers are present; probes and OAuth protected-resource metadata stay open. |
+| `PGPEEK_REQUIRE_CLOUDFLARE_ACCESS` | `false`       | Return 403 unless Cloudflare Access headers (or, with the team domain, a verified JWT) are present; probes and OAuth protected-resource metadata stay open. |
+| `PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN` | -         | Cloudflare Zero Trust team domain (e.g. `<team>.cloudflareaccess.com`). Requires `PGPEEK_REQUIRE_CLOUDFLARE_ACCESS=true`; switches the gate to `Cf-Access-Jwt-Assertion` JWT verification. |
+| `PGPEEK_CLOUDFLARE_ACCESS_AUD` | -                | Comma-separated Access application AUD tags; a verified JWT must carry at least one. Required with the team domain. |
+| `PGPEEK_MCP_UNMASKED`        | `false`              | Return raw MCP `query` results. By default personal data is masked (see below). The web UI is never masked. |
 | `DESCOPE_MCP_SERVER_WELL_KNOWN_URL` | —             | Enable Descope OAuth for `/mcp` with this MCP Server OpenID discovery URL. `DESCOPE_CONFIG_URL` is an accepted alias. |
 | `PGPEEK_MCP_SERVER_URL`      | —                    | Full public MCP URL ending in `/mcp`; used as protected resource and required JWT audience. |
 | `PGPEEK_MCP_REQUIRED_SCOPES` | —                    | Comma- or whitespace-separated Descope scopes required on every MCP request. |
@@ -436,8 +439,42 @@ JSON API.
 
 Cloudflare Access is detected from `Cf-Access-Authenticated-User-Email` and
 shown in the UI. Set `PGPEEK_REQUIRE_CLOUDFLARE_ACCESS=true` to reject requests
-without Cloudflare Access headers. This is not JWT validation; only use it when
+without Cloudflare Access headers. On its own this is not JWT validation; only use it when
 the origin is reachable only through Cloudflare Access/Tunnel.
+
+Set `PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN` and `PGPEEK_CLOUDFLARE_ACCESS_AUD`
+as well to verify the `Cf-Access-Jwt-Assertion` JWT on every gated request:
+signature against `https://<team>/cdn-cgi/access/certs` (cached), issuer
+`https://<team>`, expiry, and audience. Failures return 403. The identity is the
+token's `email` claim, or `common_name` for service tokens, and it replaces the
+unverified email header everywhere (UI and audit log).
+
+### Audit log and MCP data masking
+
+Every MCP tool call that reaches its handler logs one `mcp tool` line, and every
+`POST /api/query` that reaches the database logs one `api query` line, with
+`identity`, `tool`, `databaseID`, `sql`, `rows`, `ms`, and `error`. `rows` is the
+result row count for queries, and the number of databases, tables, or columns
+returned for the metadata tools. The SQL has comments and string, dollar-quoted,
+and numeric literals replaced (digits inside quoted identifiers too), so string
+and number values from `WHERE` clauses never reach the logs; `true`, `false`,
+and `NULL` stay visible. MCP identity is the verified Cloudflare Access
+identity, else the Descope token subject, else the unverified Cloudflare email
+header (only when JWT verification is not configured).
+
+MCP `query` results are masked before they reach the agent unless
+`PGPEEK_MCP_UNMASKED=true`. Columns whose name contains email, phone, ip,
+remote, address, addr, name, lat, long, city, street, or zip become
+`<masked>`; the same rule applies to keys inside JSON values (for example
+`row_to_json` output). In other columns, strings (including JSON keys and
+values) have emails replaced with `<email>`, IPv4 cut to its first two octets
+(`10.1.x.x`), and IPv6, compressed forms included, cut to its first two groups.
+ID-like columns (`id`, `user_id`, `project_id`, `tenant_id`, `actor_id`,
+`action`, `method`, `type`, `created`, `country`, `count`, ...) only get email
+masking. MCP query error messages get the same email and IP masking. Masking is
+name and pattern based: it keeps accidental personal data out of agent
+transcripts, it does not stop a user from aliasing a column on purpose, and that
+query is still audited under their identity.
 
 ## Managing preset queries
 

@@ -145,7 +145,7 @@ func maskSQL(sql string, mode maskMode) (string, int, int) {
 }
 
 func dollarTag(sql string, i int) (string, bool) {
-	if i > 0 && (sql[i-1] >= 0x80 || isWordChar(sql[i-1]) || sql[i-1] == '$') {
+	if i > 0 && (sql[i-1] >= 0x80 || isWordChar(sql[i-1]) || sql[i-1] == '$') && !afterNumber(sql, i) {
 		return "", false
 	}
 	if i+1 >= len(sql) {
@@ -168,6 +168,42 @@ func dollarTag(sql string, i int) (string, bool) {
 	return "", false
 }
 
+// afterNumber reports whether sql[:i] ends in a numeric literal such as 1 or
+// 1.5e3. PostgreSQL lexes a dollar quote right after one (1$$x$$) as a string.
+func afterNumber(sql string, i int) bool {
+	start := i
+	for start > 0 && (isWordChar(sql[start-1]) || sql[start-1] == '.') {
+		start--
+	}
+	if start == i || sql[start] < '0' || sql[start] > '9' {
+		return false
+	}
+	return start == 0 || sql[start-1] < 0x80 && sql[start-1] != '$'
+}
+
 func isIdentifierStart(b byte) bool {
 	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// MaskLiterals returns sql safe to log: comments and string, dollar-quoted, and
+// numeric literals are replaced, identifiers are kept (digits inside quoted
+// identifiers are replaced too), and whitespace collapses. Boolean and NULL
+// keywords are not literals here and stay visible.
+func MaskLiterals(sql string) string {
+	s := relationMask(sql)
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		startsNumber := c >= '0' && c <= '9' || c == '.' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9'
+		if startsNumber && (i == 0 || !isWordChar(s[i-1]) && s[i-1] != '$' && s[i-1] < 0x80) {
+			for i+1 < len(s) && (isWordChar(s[i+1]) || s[i+1] == '.' ||
+				(s[i+1] == '+' || s[i+1] == '-') && (s[i] == 'e' || s[i] == 'E')) {
+				i++
+			}
+			b.WriteByte('0')
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }

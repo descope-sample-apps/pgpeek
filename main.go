@@ -59,6 +59,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 	serverOptions := []server.Option{
 		server.RequireCloudflareAccess(cfg.RequireCloudflareAccess),
 		server.BuildInfo(version, commit, buildDate),
+		server.MCPUnmasked(cfg.MCPUnmasked),
+	}
+	if cfg.MCPUnmasked {
+		log.Warn("MCP query result PII masking disabled (PGPEEK_MCP_UNMASKED=true)")
+	}
+	if cfg.CloudflareAccessTeamDomain != "" {
+		serverOptions = append(serverOptions, server.WithCloudflareAccessVerifier(
+			server.NewCloudflareAccessVerifier(signalCtx, cfg.CloudflareAccessTeamDomain, cfg.CloudflareAccessAUD)))
+		log.Info("Cloudflare Access JWT verification enabled", "teamDomain", cfg.CloudflareAccessTeamDomain, "audCount", len(cfg.CloudflareAccessAUD))
 	}
 	if cfg.MCPAuth.Enabled() {
 		authz, authErr := server.NewDescopeMCPAuthorization(signalCtx, server.DescopeMCPAuthConfig{

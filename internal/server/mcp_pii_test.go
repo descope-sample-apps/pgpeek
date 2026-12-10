@@ -23,6 +23,7 @@ func TestMaskPIIValue(t *testing.T) {
 		{"detail", nil, nil},
 		{"detail", json.RawMessage(`{"to":["x@y.io"],"n":12345678901234567890}`), `{"n":12345678901234567890,"to":["\u003cemail\u003e"]}`},
 		{"detail", json.RawMessage(`"10.1.2.3/32"`), `"10.1.x.x/32"`},
+		{"detail", json.RawMessage(`{bad`), "<masked>"},
 	}
 	for _, tc := range cases {
 		got := maskPIIValue(tc.column, tc.value)

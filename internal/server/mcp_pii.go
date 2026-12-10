@@ -54,10 +54,8 @@ func maskPIIValue(column string, value any) any {
 		if err := decoder.Decode(&decoded); err != nil {
 			return maskedValue
 		}
-		encoded, err := json.Marshal(maskPIIJSON(decoded, safe))
-		if err != nil {
-			return maskedValue
-		}
+		// Re-encoding values json just decoded cannot fail.
+		encoded, _ := json.Marshal(maskPIIJSON(decoded, safe))
 		return json.RawMessage(encoded)
 	default:
 		return value

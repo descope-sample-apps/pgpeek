@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/descope-sample-apps/pgpeek/internal/db"
@@ -84,6 +85,7 @@ func TestCloudflareAccessJWTVerification(t *testing.T) {
 		{"wrong audience", cloudflareToken(t, idp, map[string]any{"aud": []string{"someone-else"}}), http.StatusForbidden, ""},
 		{"wrong issuer", cloudflareToken(t, idp, map[string]any{"iss": "https://evil.cloudflareaccess.com"}), http.StatusForbidden, ""},
 		{"no identity", cloudflareToken(t, idp, map[string]any{"email": nil}), http.StatusForbidden, ""},
+		{"malformed email claim", cloudflareToken(t, idp, map[string]any{"email": 42}), http.StatusForbidden, ""},
 		{"missing", "", http.StatusForbidden, ""},
 		{"garbage", "not-a-jwt", http.StatusForbidden, ""},
 	}
@@ -226,4 +228,30 @@ func auditLine(t *testing.T, logs, msg string) map[string]any {
 	}
 	t.Fatalf("no %q audit line in logs:\n%s", msg, logs)
 	return nil
+}
+
+func TestNewCloudflareAccessVerifier(t *testing.T) {
+	v := NewCloudflareAccessVerifier(context.Background(), "team.cloudflareaccess.com", []string{testCloudflareAUD})
+	if v.verifier == nil || len(v.aud) != 1 {
+		t.Fatalf("verifier = %+v", v)
+	}
+}
+
+func TestMCPIdentityFallbacks(t *testing.T) {
+	cases := []struct {
+		name string
+		req  *mcp.CallToolRequest
+		want string
+	}{
+		{"no request", nil, "anonymous"},
+		{"no extra", &mcp.CallToolRequest{}, "anonymous"},
+		{"descope token", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: "U1"}}}, "U1"},
+		{"email header", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{Header: http.Header{cloudflareAccessEmailHeader: {"a@example.com"}}}}, "a@example.com"},
+		{"nothing", &mcp.CallToolRequest{Extra: &mcp.RequestExtra{}}, "anonymous"},
+	}
+	for _, tc := range cases {
+		if got := mcpIdentity(context.Background(), tc.req); got != tc.want {
+			t.Errorf("%s: mcpIdentity = %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }

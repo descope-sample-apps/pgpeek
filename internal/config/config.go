@@ -141,7 +141,7 @@ func (c *Config) validate() error {
 		if len(c.CloudflareAccessAUD) == 0 {
 			return errors.New("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN requires PGPEEK_CLOUDFLARE_ACCESS_AUD")
 		}
-		if strings.ContainsAny(c.CloudflareAccessTeamDomain, "/?#@: ") {
+		if strings.ContainsAny(c.CloudflareAccessTeamDomain, "/?#@:") || strings.ContainsFunc(c.CloudflareAccessTeamDomain, unicode.IsSpace) {
 			return errors.New("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN must be a bare host such as <team>.cloudflareaccess.com")
 		}
 	}

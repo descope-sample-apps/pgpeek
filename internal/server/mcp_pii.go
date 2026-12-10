@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"strings"
 )
 
 // PII masking for MCP query results, so agent transcripts never carry raw
@@ -96,12 +97,34 @@ func maskPIIText(text string, safe bool) string {
 		return text
 	}
 	text = ipv4Value.ReplaceAllString(text, "${1}.${2}.x.x")
-	return ipv6Candidate.ReplaceAllStringFunc(text, func(candidate string) string {
+	return maskIPv6(text)
+}
+
+// maskIPv6 replaces IPv6 addresses that stand alone as tokens, so casts such
+// as now()::date or x::int are left untouched.
+func maskIPv6(text string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range ipv6Candidate.FindAllStringIndex(text, -1) {
+		start, end := m[0], m[1]
+		candidate := text[start:end]
+		if start > 0 && isTokenByte(text[start-1]) || end < len(text) && isTokenByte(text[end]) ||
+			!strings.ContainsAny(candidate, "0123456789abcdefABCDEF") {
+			continue
+		}
 		addr, err := netip.ParseAddr(candidate)
 		if err != nil {
-			return candidate
+			continue
 		}
 		a := addr.As16()
-		return fmt.Sprintf("%x:%x:x", uint16(a[0])<<8|uint16(a[1]), uint16(a[2])<<8|uint16(a[3]))
-	})
+		b.WriteString(text[last:start])
+		fmt.Fprintf(&b, "%x:%x:x", uint16(a[0])<<8|uint16(a[1]), uint16(a[2])<<8|uint16(a[3]))
+		last = end
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+func isTokenByte(c byte) bool {
+	return c == '_' || c == ':' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }

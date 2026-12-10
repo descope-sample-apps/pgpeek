@@ -199,6 +199,11 @@ func TestValidate_Errors(t *testing.T) {
 			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "https://")
 			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud")
 		}},
+		{"cf team with inner whitespace", func(t *testing.T) {
+			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "team.cloud\tflareaccess.com")
+			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_AUD", "aud")
+		}},
 		{"cf team with path", func(t *testing.T) {
 			t.Setenv("PGPEEK_REQUIRE_CLOUDFLARE_ACCESS", "true")
 			t.Setenv("PGPEEK_CLOUDFLARE_ACCESS_TEAM_DOMAIN", "team.cloudflareaccess.com/x")
